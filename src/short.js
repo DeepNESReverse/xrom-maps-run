@@ -15,6 +15,8 @@
 //     cams: [{ t, dur, cam }],                 // cam: 'fit' (the whole level) or a zoom on the player,
 //                                              // { z, clamp } — z 'frame': the game's frame fills the width;
 //                                              // or a place on the level, { z, cx, cy } (a sweep along it)
+//     camAt: (t) => ({ z, cx, cy }) | null,    // (optional) the camera from the game's own function
+//                                              // where it gives one (a flight along the route)
 //     mask: [{ t, dur, to }],                  // the dark around the game's frame, 0…1
 //     events: [{ t, click: id } | { t, set: { id: on } } | { t, reveal: s }],
 //                                              // click: the pointer presses it; set: silently;
@@ -145,6 +147,8 @@ export function mountShort(page, script) {
     return { z, cx, cy };
   }
   function camera(t) {
+    const own = script.camAt?.(t);
+    if (own) return own;
     const keys = script.cams;
     let c = camOf(keys[0].cam);
     for (const key of keys.slice(1)) {
