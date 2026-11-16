@@ -723,6 +723,8 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
     },
     frame: () => frame,
     spans: () => spans,
+    /** The level's size in map pixels: its map's, or its pieces' whole. */
+    size: () => ({ w: LW(), h: LH() }),
     showTrail,
     startAudio,
     /** The run's sound from frame `from`, `count` frames, as samples at `rate` (Float32, -1…1). */

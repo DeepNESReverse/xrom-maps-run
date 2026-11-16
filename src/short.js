@@ -7,11 +7,14 @@
 //   short: {
 //     game: 'Alien 3', folder: 'alien-3',      // the site's /games/<folder>
 //     level: 8, start: 90,                     // the run from frame `start` of that level's span
+//     frameAt: (t) => f,                       // (optional) the run's frame at t instead: a run sped
+//                                              // up, or one leaving frames out (Cliffhanger's mountain)
 //     music: 22,                               // when the end card comes (s); the short is 4 s longer
 //     buttons: [{ id: 'trailBox', label: 'route' }, …],   // the switches shown big, from the header
 //     initial: { trailBox: true, … },          // the switches at 0 s
 //     cams: [{ t, dur, cam }],                 // cam: 'fit' (the whole level) or a zoom on the player,
-//                                              // { z, clamp } — z 'frame': the game's frame fills the width
+//                                              // { z, clamp } — z 'frame': the game's frame fills the width;
+//                                              // or a place on the level, { z, cx, cy } (a sweep along it)
 //     mask: [{ t, dur, to }],                  // the dark around the game's frame, 0…1
 //     events: [{ t, click: id } | { t, set: { id: on } } | { t, reveal: s }],
 //                                              // click: the pointer presses it; set: silently;
@@ -122,13 +125,16 @@ export function mountShort(page, script) {
 
   const music = script.music, duration = music + OUTRO;
   const level = () => page.spans().find(([n]) => n === script.level);
-  const frameAt = (t) => level()[1] + script.start + Math.floor(t * HZ);
+  const frameAt = (t) => (script.frameAt ? script.frameAt(t) : level()[1] + script.start + Math.floor(t * HZ));
+  /** The level's size: its map's, or the pieces' whole (page.size, when the page gives it). */
+  const size = () => page.size?.() ?? { w: L.naturalWidth, h: L.naturalHeight };
   let time = 0, ready = false;
 
   /** Where the camera looks for `cam`, now: { z, cx, cy } in map pixels. */
   function camOf(cam) {
-    const mw = L.naturalWidth, mh = L.naturalHeight;
+    const { w: mw, h: mh } = size();
     if (cam === 'fit') { const z = (W - 8) / mw; return { z, cx: mw / 2, cy: mh / 2 }; }
+    if (cam.cx !== undefined) return { z: cam.z, cx: cam.cx, cy: cam.cy };
     const z = cam.z === 'frame' ? W / page.field.w : cam.z;
     const at = page.at ?? { x: 0, y: 0 };
     let cx = at.x + page.field.w / 2, cy = at.y + page.field.h / 2;
@@ -280,7 +286,9 @@ export function mountShort(page, script) {
     }, true);
   }
 
-  const imageLoaded = () => L.complete && L.naturalWidth > 0;
+  // Loaded: the level has a size, and every picture on the stage is in (a level of pieces has none
+  // in #iLevel: its src is taken off).
+  const imageLoaded = () => size().w > 0 && [...document.querySelectorAll('#stage img')].every((i) => !i.getAttribute('src') || (i.complete && i.naturalWidth > 0));
   (async () => {
     await page.load();
     page.goTo(frameAt(0));
