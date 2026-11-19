@@ -30,16 +30,24 @@ const OWNERS = [0x00, 0x40, 0x80];
  * height (sprites at or below it are hidden), and — when the game's take has them — the bytes the
  * world is found from: { area, mapX, mapY, scrollX, scrollY } (int16 map place, plane scroll x/y).
  */
+const MIRRORS = [null, 'vertical', 'horizontal'];
+
+/**
+ * The layout's bytes in a packed take's header. `ntSize` is 4096 (four nametables, two of them
+ * copies under the cartridge's mirroring) or 2048 (the two the console has); `field`, below which
+ * no sprite is drawn, is 240 unless the page draws fewer lines.
+ */
 export function layoutBytes(l) {
   const w = l.world ?? { area: 255, mapX: 0, mapY: 0, scrollX: 0, scrollY: 0 };
-  return [l.oam & 255, l.oam >> 8, l.pal & 255, l.pal >> 8, l.nt & 255, l.nt >> 8, l.field, l.mirror === 'vertical' ? 1 : 0,
-    w.area, w.mapX, w.mapY, w.scrollX, w.scrollY];
+  return [l.oam & 255, l.oam >> 8, l.pal & 255, l.pal >> 8, l.nt & 255, l.nt >> 8, l.field ?? 240, MIRRORS.indexOf(l.mirror ?? null),
+    w.area, w.mapX, w.mapY, w.scrollX, w.scrollY, (l.ntSize ?? 4096) & 255, (l.ntSize ?? 4096) >> 8];
 }
+const LAYOUT_BYTES = 15;
 
 function readLayout(b, o) {
   const u = (i) => b[o + i] | (b[o + i + 1] << 8);
   const world = b[o + 8] === 255 ? null : { area: b[o + 8], mapX: b[o + 9], mapY: b[o + 10], scrollX: b[o + 11], scrollY: b[o + 12] };
-  return { oam: u(0), pal: u(2), nt: u(4), field: b[o + 6], mirror: b[o + 7] ? 'vertical' : null, world };
+  return { oam: u(0), pal: u(2), nt: u(4), field: b[o + 6], mirror: MIRRORS[b[o + 7]], world, ntSize: u(13) };
 }
 
 class Bytes {
@@ -77,15 +85,18 @@ const inBlock = (c) => (c.tx & 1) | ((c.ty & 1) << 1);
 const cellInBlock = (c, j) => ({ area: c.area, tx: (c.tx & ~1) + (j & 1), ty: (c.ty & ~1) + (j >> 1) });
 
 const isTile = (addr, l) => ((addr - l.nt) & 1023) < 960;
-/** The nametable bytes the take keeps: with vertical mirroring 0-1, the other two being their copies. */
-const ntSpan = (l) => (l.mirror === 'vertical' ? 2048 : 4096);
+/** The nametables kept (by number), and the copies made of them: [from, to] under the mirroring. */
+const kept = (l) => (l.ntSize === 2048 ? [0, 1] : l.mirror === 'vertical' ? [0, 1] : l.mirror === 'horizontal' ? [0, 2] : [0, 1, 2, 3]);
+const copies = (l) => (l.ntSize === 2048 ? [] : l.mirror === 'vertical' ? [[0, 2], [1, 3]] : l.mirror === 'horizontal' ? [[0, 1], [2, 3]] : []);
+/** Every kept nametable byte's index, in order. */
+const ntIndices = (l) => kept(l).flatMap((n) => Array.from({ length: 1024 }, (_, i) => l.nt + n * 1024 + i));
 
 /** The visible sprites, each as one number (y | tile << 8 | attr << 16 | x << 24, unsigned). */
 function visibleSprites(state, l) {
   const out = [];
   for (let i = 0; i < 64; i++) {
     const p = l.oam + 4 * i;
-    if (state[p] + 1 < l.field) out.push((state[p] | (state[p + 1] << 8) | (state[p + 2] << 16) | (state[p + 3] << 24)) >>> 0);
+    if (state[p] + 1 < (l.field ?? 240)) out.push((state[p] | (state[p + 1] << 8) | (state[p + 2] << 16) | (state[p + 3] << 24)) >>> 0);
   }
   return out;
 }
@@ -109,7 +120,16 @@ export function canonical(state, l) {
 
 /** Reads a plain take (already gunzipped) into frames: [writes [[index, value]…], sound [[reg, value]…]]. */
 export function readPlainTake(t) {
-  const frames = (t[4] | (t[5] << 8) | (t[6] << 16) | (t[7] * 0x1000000)) + 1, size = t[8] | (t[9] << 8);
+  const field = t[4] | (t[5] << 8) | (t[6] << 16) | (t[7] * 0x1000000), size = t[8] | (t[9] << 8);
+  // Most takes give the last frame's number, some (Circus Charlie, Spelunker, Cliffhanger) the count.
+  const ends = (n) => {
+    let o = 10;
+    for (let f = 0; f < n && o <= t.length; f++) { o += 2 + 3 * (t[o] | (t[o + 1] << 8)); o += 2 + 2 * (t[o] | (t[o + 1] << 8)); }
+    return o === t.length;
+  };
+  const last = ends(field + 1);
+  if (!last && !ends(field)) throw new Error('not a plain take');
+  const frames = last ? field + 1 : field;
   const out = [];
   let o = 10;
   for (let f = 0; f < frames; f++) {
@@ -123,13 +143,14 @@ export function readPlainTake(t) {
     for (let k = 0; k < ac; k++, o += 2) a.push([t[o], t[o + 1]]);
     out.push([w, a]);
   }
-  return { magic: t.subarray(0, 4), size, frames: out };
+  return { magic: t.subarray(0, 4), size, frames: out, header: field };
 }
 
 /** Packs a plain take (gunzipped) with its layout; returns the bytes to gzip. */
 export function packTake(plain, layout) {
-  const { magic, size, frames } = readPlainTake(plain);
-  const l = { ...layout, mirror: layout.mirror ?? detectMirror(frames, size, layout) };
+  const { magic, size, frames, header } = readPlainTake(plain);
+  const base = { field: 240, ntSize: 4096, ...layout };
+  const l = { ...base, mirror: base.ntSize === 2048 ? null : layout.mirror ?? detectMirror(frames, size, base) };
   if (l.mirror !== 'vertical') l.world = null;
   const s = Object.fromEntries(STREAMS.map((k) => [k, new Bytes()]));
 
@@ -141,7 +162,7 @@ export function packTake(plain, layout) {
     for (const [w] of frames) {
       for (const [i, v] of w) st[i] = v;
       for (const [i, v] of w) {
-        if (i < l.nt || i >= l.nt + ntSpan(l) || !isTile(i, l)) continue;
+        if (i < l.nt || i >= l.nt + 2048 || !isTile(i, l)) continue;
         const c = cellOf(st, i, l), k = cellKey(c);
         if (seen.has(k)) continue;
         seen.set(k, v);
@@ -153,6 +174,7 @@ export function packTake(plain, layout) {
   }
   const world = new Map(), introduced = new Set(), dictionary = new Map();
   const audioSeen = OWNERS.map(() => new Map());
+  const ntAll = ntIndices(l);
 
   let prev = new Uint8Array(size);
   let prevSprites = [];
@@ -161,12 +183,12 @@ export function packTake(plain, layout) {
     const [w, a] = frames[f];
     cur.set(prev);
     for (const [i, v] of w) cur[i] = v;
-    if (l.mirror === 'vertical') for (let i = 0; i < 2048; i++) if (cur[l.nt + 2048 + i] !== cur[l.nt + i]) throw new Error(`frame ${f}: nametables 2-3 are not 0-1's copies`);
+    for (const [a, b] of copies(l)) for (let i = 0; i < 1024; i++) if (cur[l.nt + b * 1024 + i] !== cur[l.nt + a * 1024 + i]) throw new Error(`frame ${f}: nametable ${b} is not ${a}'s copy`);
 
     // the rest: every byte but the sprites and nametables
     const misc = [];
     for (let i = 0; i < size; i++) {
-      if ((i >= l.oam && i < l.oam + 256) || (i >= l.nt && i < l.nt + 4096)) continue;
+      if ((i >= l.oam && i < l.oam + 256) || (i >= l.nt && i < l.nt + l.ntSize)) continue;
       if (cur[i] !== prev[i]) misc.push(i);
     }
     s.misc.varint(misc.length);
@@ -174,8 +196,7 @@ export function packTake(plain, layout) {
     for (const i of misc) { s.misc.varint(i - last - 1); s.misc.push(cur[i] ^ prev[i]); last = i; }
 
     // background
-    const nt = [];
-    for (let i = l.nt; i < l.nt + ntSpan(l); i++) if (cur[i] !== prev[i]) nt.push(i);
+    const nt = ntAll.filter((i) => cur[i] !== prev[i]);
     s.ntgap.varint(nt.length);
     last = l.nt - 1;
     for (const i of nt) {
@@ -237,7 +258,7 @@ export function packTake(plain, layout) {
   }
 
   const head = [...MAGIC, ...magic, frames.length & 255, (frames.length >> 8) & 255, (frames.length >> 16) & 255, frames.length >>> 24,
-    size & 255, size >> 8, ...layoutBytes(l)];
+    size & 255, size >> 8, ...layoutBytes(l), header & 255, (header >> 8) & 255, (header >> 16) & 255, header >>> 24];
   const parts = STREAMS.map((k) => s[k].bytes);
   const out = new Uint8Array(head.length + 4 * parts.length + parts.reduce((n, p) => n + p.length, 0));
   out.set(head);
@@ -249,11 +270,16 @@ export function packTake(plain, layout) {
 
 function detectMirror(frames, size, l) {
   const st = new Uint8Array(size);
+  let vertical = true, horizontal = true;
   for (const [w] of frames) {
     for (const [i, v] of w) st[i] = v;
-    for (let i = 0; i < 2048; i++) if (st[l.nt + 2048 + i] !== st[l.nt + i]) return null;
+    for (let i = 0; i < 1024 && (vertical || horizontal); i++) {
+      if (st[l.nt + 2048 + i] !== st[l.nt + i] || st[l.nt + 3072 + i] !== st[l.nt + 1024 + i]) vertical = false;
+      if (st[l.nt + 1024 + i] !== st[l.nt + i] || st[l.nt + 3072 + i] !== st[l.nt + 2048 + i]) horizontal = false;
+    }
+    if (!vertical && !horizontal) return null;
   }
-  return 'vertical';
+  return vertical ? 'vertical' : 'horizontal';
 }
 
 function packSprites(s, prev, cur) {
@@ -365,7 +391,9 @@ export function unpackTake(b) {
   for (let i = 0; i < 4; i++) if (b[i] !== MAGIC[i]) throw new Error('not a packed take');
   const frames = b[8] | (b[9] << 8) | (b[10] << 16) | (b[11] * 0x1000000), size = b[12] | (b[13] << 8);
   const l = readLayout(b, 14);
-  let o = 27;
+  let o = 14 + LAYOUT_BYTES;
+  const header = b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] * 0x1000000);
+  o += 4;
   const lengths = STREAMS.map((_, i) => b[o + 4 * i] | (b[o + 4 * i + 1] << 8) | (b[o + 4 * i + 2] << 16) | (b[o + 4 * i + 3] * 0x1000000));
   o += 4 * STREAMS.length;
   const r = {};
@@ -375,8 +403,7 @@ export function unpackTake(b) {
   let out = new Uint8Array(1 << 20), n = 0;
   const put = (v) => { if (n === out.length) { const g = new Uint8Array(out.length * 2); g.set(out); out = g; } out[n++] = v; };
   for (let i = 0; i < 4; i++) put(b[4 + i]);
-  const lastFrame = frames - 1;
-  put(lastFrame & 255); put((lastFrame >> 8) & 255); put((lastFrame >> 16) & 255); put(lastFrame >>> 24); put(size & 255); put(size >> 8);
+  put(header & 255); put((header >> 8) & 255); put((header >> 16) & 255); put(header >>> 24); put(size & 255); put(size >> 8);
 
   const state = new Uint8Array(size);
   writeSprites(state, l, []);
@@ -412,7 +439,7 @@ export function unpackTake(b) {
         state[i] = world.get(k);
       } else { state[i] = r.ntlit.byte(); world.set(k, state[i]); }
     }
-    if (l.mirror === 'vertical') for (const i of gaps) { state[i + 2048] = state[i]; touch(i + 2048); }
+    for (const [a, c] of copies(l)) for (const i of gaps) if (((i - l.nt) >> 10) === a) { state[i + (c - a) * 1024] = state[i]; touch(i + (c - a) * 1024); }
     const sprites = unpackSprites(r, prevSprites);
     prevSprites = sprites;
     writeSprites(state, l, sprites);
