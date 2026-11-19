@@ -14,6 +14,10 @@ public build's) and unpacked back into the plain take (`unpackTake`, the page's)
 3.3 MB of gzip in ~450 KB, every frame the same but hidden sprites. `bench/take-codec-check.mjs
 <take.bin.gz> <layout.json>` packs, unpacks and checks every frame.
 
+`src/trail-codec.js` — the run's path (`cfg.trail`) packed for the site: each point as its step
+from the one before (`packTrail`, the public build's; `unpackTrail`, the page's, for a `.trail.gz`
+url). The Punisher's 3.7 MB path in 14 KB of gzip, the same JSON back.
+
 Plain JavaScript, no build: the workshops serve it as it is (each game's repo links it as
 `src/maps-run` → `../../xrom-libs/maps-run/src`, so its server's `/src/…` route serves it), and a
 public build bundles it (esbuild).

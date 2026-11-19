@@ -291,9 +291,24 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
     }
   }
   let trailLoading = null;
-  /** The path's file, fetched once: its levels' points and frame counts. */
+  /**
+   * The path's file, fetched once: its levels' points and frame counts. The workshop's JSON, made
+   * again while one works, is never taken from the cache; the site's `.trail.gz` (trail-codec.js,
+   * ~1 % of the JSON's size) is cached like any file.
+   */
   function trailData() {
-    trailLoading ??= fetch(cfg.trail.url, { cache: 'no-store' }).then((r) => r.json()).then((j) => (TRAIL = j.levels), () => (TRAIL = {}));
+    const packed = /\.trail\.gz$/.test(cfg.trail.url);
+    trailLoading ??= fetch(cfg.trail.url, packed ? {} : { cache: 'no-store' })
+      .then(async (r) => {
+        if (!r.ok) throw new Error(r.status);
+        if (!packed) return r.json();
+        const [{ unpackTrail }, bytes] = await Promise.all([
+          import('./trail-codec.js'),
+          new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer(),
+        ]);
+        return unpackTrail(new Uint8Array(bytes));
+      })
+      .then((j) => (TRAIL = j.levels), () => (TRAIL = {}));
     return trailLoading;
   }
   /**
