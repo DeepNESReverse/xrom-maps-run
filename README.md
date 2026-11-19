@@ -9,6 +9,11 @@ play, the sound through `@xromdev/apu` with music and effects apart.
 `src/run-page.js` — `mountRunPage(config)`; its header comment is the contract (the config and the
 run adapter a game gives). `src/sound.js` — the AudioWorklet the sound is played through.
 
+`src/take-codec.js` — a run's take packed the way a cartridge keeps its data (`packTake`, the
+public build's) and unpacked back into the plain take (`unpackTake`, the page's): Terminator 2's
+3.3 MB of gzip in ~450 KB, every frame the same but hidden sprites. `bench/take-codec-check.mjs
+<take.bin.gz> <layout.json>` packs, unpacks and checks every frame.
+
 Plain JavaScript, no build: the workshops serve it as it is (each game's repo links it as
 `src/maps-run` → `../../xrom-libs/maps-run/src`, so its server's `/src/…` route serves it), and a
 public build bundles it (esbuild).
