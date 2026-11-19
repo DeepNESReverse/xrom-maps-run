@@ -326,6 +326,9 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
     const svg = $('trail'), box = $('trailBox'), n = $('trailN');
     if (!box.checked) { svg.textContent = ''; builtFor = null; n.textContent = ''; return; }
     await trailData();
+    // Turned off while the file came (a game that starts with the path hidden turns it off right
+    // after the page is mounted): drawing it now would show a path whose switch says it is hidden.
+    if (!box.checked) return;
     const T = TRAIL[page.cur], W = LW() || 2048, H = LH() || cfg.field.h;
     svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
     svg.style.width = W * page.z + 'px';
