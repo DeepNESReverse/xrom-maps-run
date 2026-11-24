@@ -17,6 +17,9 @@
 //     zoom: 'fitw',                              // (optional) the zoom it opens with: a button's
 //                                                // data-z — 0.25 0.5 1 2 fitw fith; 1 if not given
 //     run: adapter,                              // below
+//     spans: [[n, first, last], …],              // (optional) the run's spans known without loading
+//                                                // it: the slider runs over the level, with the
+//                                                // game's marks on it, before the run is played
 //     trail: { url, label, title, shift },       // the run's path: { levels: { n: { segments, frames } } }
 //     runTitle, soundTitle, musicTitle, effectsTitle,   // tooltips of the run bar
 //     headerHtml, layersBelow, layersAbove, afterStage, css,   // the game's own parts
@@ -323,6 +326,8 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
     if (!cfg.run) return;
     const span = spans.find(([l]) => l === page.cur);
     if (span && !started) $('tkTime').textContent = `0:00 / ${clock(span[2] - span[1] + 1)}`;
+    // Not loaded yet, the spans given: the slider over the level shown already.
+    if (span && !data) Object.assign(ui.seek, { min: String(span[1]), max: String(span[2]), value: String(span[1]) });
   }
   async function showTrail() {
     if (!cfg.trail) return;
@@ -410,7 +415,7 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
   const run = cfg.run;
   const ui = { play: $('tkPlay'), speed: $('tkSpeed'), seek: $('tkSeek'), label: $('tkLabel'), follow: $('tkFollow'), time: $('tkTime') };
   const live = $('live'), ctx = live.getContext('2d');
-  let data = null, frames = 0, spans = [], frame = -1, playing = false, debt = 0, last = 0, lastTrail = -1e9;
+  let data = null, frames = 0, spans = cfg.spans ?? [], frame = -1, playing = false, debt = 0, last = 0, lastTrail = -1e9;
   const onLevel = () => spans.some(([, a, b]) => frame >= a && frame <= b);
 
   /** The run, loaded once however many ask for it at once (the button, the slider, the short). */
