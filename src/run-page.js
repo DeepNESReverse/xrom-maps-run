@@ -77,6 +77,9 @@ button,select{background:#2a2a2a;color:#ddd;border:1px solid #444;border-radius:
 #tkPlay:hover{background:#c6a6ff}
 #tkPlay.start{display:inline-flex;gap:10px;align-items:baseline;width:auto;height:auto;border-radius:8px;padding:8px 18px;font-size:15px;font-weight:600}
 #tkPlay .sub{font-weight:400;opacity:.7;font-size:13px}
+/* While the run loads after the first click: a ring turning in the round button, no text in it */
+#tkPlay.busy::after{content:'';width:14px;height:14px;border:2px solid #160b26;border-right-color:transparent;border-radius:50%;animation:tkSpin .7s linear infinite}
+@keyframes tkSpin{to{transform:rotate(360deg)}}
 #tkTime{font-variant-numeric:tabular-nums;color:#cfc8dc;white-space:nowrap}
 #tkSeek{flex:1;min-width:120px;accent-color:#b48cff}
 #tkBar.idle #tkTime,#tkBar.idle #tkSeek,#tkBar.idle .more{opacity:.4}
@@ -179,7 +182,7 @@ ${cfg.headerHtml ?? ''}</span>
 <div class="row idle" id="tkBar"${cfg.run ? '' : ' hidden'}${cfg.runTitle ? ` title="${cfg.runTitle}"` : ''}>
  <button id="tkPlay" class="start">▶ Watch the speedrun${cfg.runName ? `<span class="sub">${cfg.runName}</span>` : ''}</button>
  <span id="tkTime"></span>
- <input type="range" id="tkSeek" min="0" max="1" value="0">
+ <input type="range" id="tkSeek" min="0" max="1000" value="0">
  <span class="grp more"><select id="tkSpeed" title="Speed"><option value="1">×1</option><option value="4">×4</option><option value="16">×16</option></select>
  ${label('', 'The view keeps the game&#39;s frame in sight', '<input type="checkbox" id="tkFollow" checked> follow')}
  <span class="pop" id="snd"><button class="popBtn" id="sndBtn" title="Sound">${SPEAKER}</button><span class="popBody right" id="sndPop">
@@ -410,6 +413,9 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
   let data = null, frames = 0, spans = [], frame = -1, playing = false, debt = 0, last = 0, lastTrail = -1e9;
   const onLevel = () => spans.some(([, a, b]) => frame >= a && frame <= b);
 
+  /** The run, loaded once however many ask for it at once (the button, the slider, the short). */
+  let loading = null;
+  const loadOnce = () => (loading ??= load());
   async function load() {
     ui.label.textContent = 'loading…';
     ({ frames, spans } = await run.load());
@@ -482,9 +488,13 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
   // ------------------------------------------------------------------ the sound
 
   const enables = [];
-  let snd = null, sampleDebt = 0, soundAt = -1;
-  async function startAudio() {
-    if (snd || !$('tkSound').checked || !cfg.apu) return;
+  let snd = null, sampleDebt = 0, soundAt = -1, audioComing = null;
+  // Called again while its worklet comes (a click, then a drag): the same start, not a second chip.
+  function startAudio() {
+    if (snd || !$('tkSound').checked || !cfg.apu) return Promise.resolve();
+    return (audioComing ??= openAudio().finally(() => (audioComing = null)));
+  }
+  async function openAudio() {
     const context = new AudioContext({ latencyHint: 'interactive' });
     await context.audioWorklet.addModule(cfg.soundWorklet);
     const node = new AudioWorkletNode(context, 'feed', { outputChannelCount: [1] });
@@ -557,31 +567,58 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
     requestAnimationFrame(tick);
   }
   // Until first played, the button says what it does (and how long the run is); then it is a round
-  // play / pause, and the poster over the map is gone.
+  // play / pause, and the poster over the map is gone. It turns round at once, so its words must go
+  // with it (they spilled out of the circle while the run loaded): a turning ring until it is loaded.
   let started = false;
   function start() {
     if (started) return;
     started = true;
     ui.play.classList.remove('start');
     ui.play.title = 'Play / pause (Space)';
+    ui.play.textContent = data ? '▶' : '';
+    ui.play.classList.toggle('busy', !data);
     $('tkBar').classList.remove('idle');
     $('poster')?.setAttribute('hidden', '');
   }
+  function setPlaying(on) {
+    playing = on;
+    ui.play.classList.remove('busy');
+    ui.play.textContent = playing ? '⏸' : '▶';
+    live.style.display = 'block';
+  }
+  /** The run started and loaded, the sound with it (in the click's or the drag's own turn, as a browser wants). */
+  async function begin() {
+    start();
+    const audio = startAudio();
+    if (!data) await loadOnce();
+    // The sound came before the run did: its chip is brought to the run's frame now.
+    audio.then(() => { if (snd && !snd.chip) preroll(frame); });
+  }
   ui.play.onclick = async () => {
     if (!cfg.run) return;
-    start();
-    if (!data) await load();
-    startAudio();
+    await begin();
     // Not on a level (the menus, a card, a tally): straight to the start of the level the page shows.
     if (!onLevel()) {
       const span = spans.find(([l]) => l === page.cur) ?? spans[0];
       seek(span[1]);
     }
-    playing = !playing;
-    ui.play.textContent = playing ? '⏸' : '▶';
-    live.style.display = 'block';
+    setPlaying(!playing);
   };
-  ui.seek.oninput = () => { if (data) { start(); seek(Number(ui.seek.value)); } };
+  // Dragging the slider before the run was ever played starts it there, playing — no need to press
+  // "Watch the speedrun" first. Till the run is loaded the slider runs 0-1000 over the level shown;
+  // where it was let go then is where the run starts. Once it plays, dragging only moves it (paused
+  // stays paused, as on a video).
+  let dragAt = 0;
+  ui.seek.oninput = async () => {
+    if (data) { start(); seek(Number(ui.seek.value)); return; }
+    if (!cfg.run) return;
+    dragAt = (Number(ui.seek.value) - Number(ui.seek.min)) / (Number(ui.seek.max) - Number(ui.seek.min) || 1);
+    if (loading) return;
+    await begin();
+    const span = spans.find(([l]) => l === page.cur) ?? spans[0];
+    seek(Math.round(span[1] + dragAt * (span[2] - span[1])));
+    setPlaying(true);
+  };
   if (cfg.run) {
     $('posterPlay').onclick = () => ui.play.click();
     $('posterSkip').onclick = () => $('poster').setAttribute('hidden', '');
@@ -612,7 +649,8 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
   addEventListener('hashchange', () => { const n = fromHash(); if (n) choose(n); });
   // What the vertical short (short.js) drives: the run a frame at a time, its sound, the path.
   Object.assign(page, {
-    load: async () => { if (!data) await load(); },
+    load: async () => { if (!data) await loadOnce(); },
+    setZoom,
     seek,
     /** The run on to frame f: applied frame by frame from where it stands, or sought anew. */
     goTo(f, withSound) {
