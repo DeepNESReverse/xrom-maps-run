@@ -398,6 +398,36 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
     runLength();
     cfg.onPick?.(n);
   }
+  /**
+   * The level shown laid out anew — cfg.image(n) giving new places (a game's maps moved by hand and
+   * saved): the same images moved, nothing loaded again, the zoom, the scroll and the run kept.
+   */
+  function relayout() {
+    const image = cfg.image(page.cur);
+    // The view stays put: the frame's redraw would ease it towards the camera.
+    const left = wrap.scrollLeft, top = wrap.scrollTop;
+    if (typeof image === 'string' || !pieced || image.pieces.length !== P.children.length) {
+      pick(page.cur);
+      wrap.scrollTo(left, top);
+      return;
+    }
+    pieced = image;
+    image.pieces.forEach((pc, i) => {
+      const im = P.children[i];
+      if (im.getAttribute('src') !== pc.src) im.src = pc.src;
+      Object.assign(im.dataset, { x: pc.x, y: pc.y, w: pc.w });
+    });
+    if (fit) page.z = fitZoom();
+    zoomed();
+    wrap.scrollTo(left, top);
+  }
+  /** The run's path fetched again (it follows maps moved and saved) and drawn. */
+  function reloadTrail() {
+    if (!cfg.trail) return Promise.resolve();
+    trailLoading = null;
+    builtFor = null;
+    return showTrail();
+  }
   // Choosing a level — in the list or with prev / next — takes the run, once loaded, to its start.
   function choose(n) {
     pick(n);
@@ -656,6 +686,8 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
   Object.assign(page, {
     load: async () => { if (!data) await loadOnce(); },
     setZoom,
+    relayout,
+    reloadTrail,
     seek,
     /** The run on to frame f: applied frame by frame from where it stands, or sought anew. */
     goTo(f, withSound) {
