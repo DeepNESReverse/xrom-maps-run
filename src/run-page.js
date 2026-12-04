@@ -33,7 +33,9 @@
 //           jumps, a story scene inside a span) — those frames are cut like the ones between spans
 //   scene(f, ctx)     (optional) the game's own picture on a frame without its field (the title, a
 //                     story scene, a card, a fade) drawn into `ctx` → { x, y } on the map as draw
-//                     gives, or null for none. With it the run bar has a "cutscenes" switch (below)
+//                     gives; true: drawn, the page places it — before the level's first field frame
+//                     where that frame stands, else where the last one stood; null: none (black).
+//                     With it the run bar has a "cutscenes" switch (below)
 //   seek(f)           the state after frame f (anew)          apply(f)   frame f over the state of f-1
 //   draw(f, ctx)      draws the frame into `ctx` (the field's size) → { x, y } where its top-left
 //                     corner lies on the map, in map pixels
@@ -438,6 +440,8 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
    * saved): the same images moved, nothing loaded again, the zoom, the scroll and the run kept.
    */
   function relayout() {
+    // The levels' first places are taken again (pieces moved).
+    for (const k in startAt) delete startAt[k];
     const image = cfg.image(page.cur);
     // The view stays put: the frame's redraw would ease it towards the camera.
     const left = wrap.scrollLeft, top = wrap.scrollTop;
@@ -510,6 +514,25 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
     });
   }
   const blank = () => (ctx.fillStyle = '#000', ctx.fillRect(0, 0, cfg.field.w, cfg.field.h), page.at ?? { x: 0, y: 0 });
+  /** A frame of a cutscene drawn, and where: the adapter's place, or the page's (see scene above). */
+  function sceneAt([n]) {
+    const at = run.scene(frame, ctx);
+    if (!at) return blank();
+    if (at !== true) return at;
+    const own = spans.find(([l]) => l === n);
+    if (!own || frame > own[1]) return page.at ?? { x: 0, y: 0 };
+    return (startAt[n] ??= firstPlace(own[1]));
+  }
+  /** Where the level's first field frame stands: the run sought there and drawn aside, then back. */
+  const startAt = {};
+  function firstPlace(f) {
+    const aside = Object.assign(document.createElement('canvas'), { width: cfg.field.w, height: cfg.field.h }).getContext('2d');
+    run.seek(f);
+    const at = run.draw(f, aside);
+    run.seek(frame);
+    run.scene(frame, ctx);
+    return at;
+  }
   /** The kept frames of a span before frame f, and in all of it: the level's clock. */
   const keptIn = (a, b) => (keptBefore ? keptBefore[b + 1] - keptBefore[a] : b - a + 1);
   /** Frame f, or the first kept frame after it (the last kept one at the run's end). */
@@ -563,7 +586,7 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
     if (page.cur !== n) pick(n);
     // A frame without the field (cutscenes on): the game's own picture, or none — black where the
     // frame last stood.
-    const at = !field || field[frame] || !scenes() ? run.draw(frame, ctx) : run.scene(frame, ctx) ?? blank();
+    const at = !field || field[frame] || !scenes() ? run.draw(frame, ctx) : sceneAt(span);
     page.at = at;
     const z = page.z;
     window.takeFrame = frame;
