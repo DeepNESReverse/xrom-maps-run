@@ -328,6 +328,28 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
     if (span && !started) $('tkTime').textContent = `0:00 / ${clock(span[2] - span[1] + 1)}`;
     // Not loaded yet, the spans given: the slider over the level shown already.
     if (span && !data) Object.assign(ui.seek, { min: String(span[1]), max: String(span[2]), value: String(span[1]) });
+    runHere();
+  }
+  /**
+   * A level the run never goes through (a TAS that warps past it: Predator's stages 7, 11, 12…) is
+   * the map alone: no "Watch the speedrun" that would take the run off to another level (it took
+   * the first span), the button and the slider off, the band saying so. Known once the spans are
+   * (given by the game, or the run loaded); before that the page is as it was.
+   */
+  function runHere() {
+    if (!cfg.run || !spans.length) return;
+    const was = noRun;
+    noRun = !spans.some(([l]) => l === page.cur);
+    ui.play.disabled = noRun;
+    ui.seek.disabled = noRun;
+    const say = `${cfg.runName ?? 'The run'} does not go through this ${word}`;
+    if (noRun) {
+      if (playing) setPlaying(false);
+      live.style.display = 'none';
+      ui.time.textContent = '';
+      ui.label.textContent = say;
+    } else if (was && ui.label.textContent === say) ui.label.textContent = '';
+    $('poster')?.toggleAttribute('hidden', noRun || started || posterSkipped);
   }
   async function showTrail() {
     if (!cfg.trail) return;
@@ -446,6 +468,7 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
   const ui = { play: $('tkPlay'), speed: $('tkSpeed'), seek: $('tkSeek'), label: $('tkLabel'), follow: $('tkFollow'), time: $('tkTime') };
   const live = $('live'), ctx = live.getContext('2d');
   let data = null, frames = 0, spans = cfg.spans ?? [], frame = -1, playing = false, debt = 0, last = 0, lastTrail = -1e9;
+  let noRun = false, posterSkipped = false;
   const onLevel = () => spans.some(([, a, b]) => frame >= a && frame <= b);
 
   /** The run, loaded once however many ask for it at once (the button, the slider, the short). */
@@ -630,7 +653,7 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
     audio.then(() => { if (snd && !snd.chip) preroll(frame); });
   }
   ui.play.onclick = async () => {
-    if (!cfg.run) return;
+    if (!cfg.run || noRun) return;
     await begin();
     // Not on a level (the menus, a card, a tally): straight to the start of the level the page shows.
     if (!onLevel()) {
@@ -645,6 +668,7 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
   // stays paused, as on a video).
   let dragAt = 0;
   ui.seek.oninput = async () => {
+    if (noRun) return;
     if (data) { start(); seek(Number(ui.seek.value)); return; }
     if (!cfg.run) return;
     dragAt = (Number(ui.seek.value) - Number(ui.seek.min)) / (Number(ui.seek.max) - Number(ui.seek.min) || 1);
@@ -656,7 +680,7 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
   };
   if (cfg.run) {
     $('posterPlay').onclick = () => ui.play.click();
-    $('posterSkip').onclick = () => $('poster').setAttribute('hidden', '');
+    $('posterSkip').onclick = () => ((posterSkipped = true), $('poster').setAttribute('hidden', ''));
   }
   // Every pop-up (the sound's, and a game's own): its button opens it, a click elsewhere closes it.
   document.addEventListener('click', (e) => {
