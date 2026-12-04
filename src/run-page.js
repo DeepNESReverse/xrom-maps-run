@@ -492,6 +492,8 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
   }
 
   function draw() {
+    // On a level the run never goes through the map stays (a zoom draws anew: no pick of the run's level).
+    if (noRun) { live.style.display = 'none'; return; }
     const span = spans.find(([, a, b]) => frame >= a && frame <= b);
     if (!span) {
       // A card, a tally, the menus: the game shows no level now.
