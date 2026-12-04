@@ -20,7 +20,7 @@
 //     spans: [[n, first, last], …],              // (optional) the run's spans known without loading
 //                                                // it: the slider runs over the level, with the
 //                                                // game's marks on it, before the run is played
-//     trail: { url, label, title, shift },       // the run's path: { levels: { n: { segments, frames } } }
+//     trail: { url, label, title, shift, on },   // the run's path (on: shown when the page opens; off unless the game says — a maze's way, Alien 3, Spelunker): { levels: { n: { segments, frames } } }
 //     runTitle, soundTitle, musicTitle, effectsTitle,   // tooltips of the run bar
 //     headerHtml, layersBelow, layersAbove, afterStage, css,   // the game's own parts
 //     onPick(n), onZoom(), onMouse(x, y),        // the game's hooks
@@ -215,7 +215,7 @@ export function mountRunPage(cfg) {
 <div class="row" id="mapRow">
 <span id="lvlNav" class="grp seg"${cfg.levels.length < 2 ? ' hidden' : ''}><button id="prevLvl" title="The ${word} before" aria-label="The ${word} before">${CHEVRON_L}</button><select id="lvl">${cfg.levels.map((l) => `<option value="${l.n}">${l.label}</option>`).join('')}</select><button id="nextLvl" title="The ${word} after" aria-label="The ${word} after">${CHEVRON_R}</button></span>
 <span class="grp"><span class="cap">Zoom</span><span class="seg"><button data-z="0.25">¼</button><button data-z="0.5">½</button><button data-z="1" class="on">1×</button><button data-z="2">2×</button><span class="div"></span><button data-z="fitw" title="Fit the ${word}'s width in the window" aria-label="Fit width">${FIT_W}</button><button data-z="fith" title="Fit the ${word}'s height in the window" aria-label="Fit height">${FIT_H}</button><span class="div"></span><input type="range" id="zSlider" min="${Math.log(Z_MIN)}" max="${Math.log(Z_MAX)}" step="0.01" title="Any zoom" aria-label="Zoom"><label class="zpct" title="Type a zoom"><input id="zNum" type="text" inputmode="decimal" aria-label="Zoom in per cent">%</label></span></span>
-<span class="grp" id="layers"${cfg.trail || cfg.headerHtml || cfg.run?.scene ? '' : ' hidden'}><span class="cap">Show</span>${cfg.trail ? iconToggle({ id: 'trailBox', icon: ICONS.path, label: cfg.trail.label, colour: '#b48cff', title: cfg.trail.title, count: 'trailN', checked: true }) : ''}
+<span class="grp" id="layers"${cfg.trail || cfg.headerHtml || cfg.run?.scene ? '' : ' hidden'}><span class="cap">Show</span>${cfg.trail ? iconToggle({ id: 'trailBox', icon: ICONS.path, label: cfg.trail.label, colour: '#b48cff', title: cfg.trail.title, count: 'trailN', checked: !!cfg.trail.on }) : ''}
 ${cfg.headerHtml ?? ''}${cfg.run?.scene ? iconToggle({ id: 'tkScenes', icon: ICONS.scenes, label: 'cutscenes', colour: '#5fd0c4', title: cfg.scenesTitle ?? 'The game&#39;s own screens between the play: the title, the story scenes, the cards, the fades. Off: one stretch of play goes straight on to the next', checked: true }) : ''}</span>
 <span id="pos"${dev ? '' : ' hidden'}></span>
 </div>
