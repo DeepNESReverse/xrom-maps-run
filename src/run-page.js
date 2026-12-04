@@ -30,7 +30,9 @@
 //   load(): Promise<{ frames, spans: [[n, first, last], …], shown? }>  — n the level as listed; a
 //           span the frames the level is shown on. `shown` (optional, a byte per frame): 1 where the
 //           game shows its field, 0 where it does not (a fade, the picture off while the camera
-//           jumps, a story scene inside a span) — those frames are cut like the ones between spans
+//           jumps, a story scene inside a span) — those frames are cut like the ones between spans;
+//           2 where the game plays on but not on the map (a room the maps leave out, a stretch
+//           the take cannot place): never cut, drawn by `scene` where the field last stood
 //   scene(f, ctx)     (optional) the game's own picture on a frame without its field (the title, a
 //                     story scene, a card, a fade) drawn into `ctx` → { x, y } on the map as draw
 //                     gives; true: drawn, the page places it — before the level's first field frame
@@ -590,9 +592,11 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
     // field[f]: the frame shows a level's field (in a span, and shown).
     field = new Uint8Array(frames);
     for (const [, a, b] of spans) field.fill(1, a, b + 1);
-    if (shown) for (let f = 0; f < frames; f++) field[f] &= shown[f] ? 1 : 0;
+    // (2 for a span's frame the game plays off the map: kept, not a field frame.)
+    const inSpan = field.slice();
+    if (shown) for (let f = 0; f < frames; f++) field[f] &= shown[f] === 1 ? 1 : 0;
     cut = new Uint8Array(frames);
-    if (!scenes()) for (let f = 0; f < frames; f++) cut[f] = 1 - field[f];
+    if (!scenes()) for (let f = 0; f < frames; f++) cut[f] = field[f] || (inSpan[f] && shown[f] === 2) ? 0 : 1;
     nextKept = new Int32Array(frames);
     for (let f = frames - 1, next = -1; f >= 0; f--) nextKept[f] = cut[f] ? next : (next = f);
     keptBefore = new Int32Array(frames + 1);
@@ -677,7 +681,7 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
     if (page.cur !== n) pick(n);
     // A frame without the field (cutscenes on): the game's own picture, or none — black where the
     // frame last stood.
-    const at = !field || field[frame] || !scenes() ? run.draw(frame, ctx) : sceneAt(span);
+    const at = !field || field[frame] || (!scenes() && shown[frame] !== 2) ? run.draw(frame, ctx) : sceneAt(span);
     page.at = at;
     const z = page.z;
     window.takeFrame = frame;
