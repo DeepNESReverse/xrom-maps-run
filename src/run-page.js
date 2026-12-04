@@ -790,8 +790,10 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
         soundFrame(frame);
         debt -= 1;
         // Past a level's end (its exit): on to the next level's first frame, the tally and card skipped.
-        const ended = scenes() ? -1 : spans.findIndex(([, , b]) => frame === b + 1);
-        if (ended >= 0 && spans[ended + 1]) { seek(spans[ended + 1][1]); debt = 0; break; }
+        // (With cutscenes the spans in a row of frames meet, and the jump is none — but a game may
+        // list them out of the run's order: RoboCop 3's own walks after the TAS's levels.)
+        const sp = S(), ended = sp.findIndex(([, , b]) => frame === b + 1);
+        if (ended >= 0 && sp[ended + 1] && sp[ended + 1][1] !== frame) { seek(sp[ended + 1][1]); debt = 0; break; }
         // A cut frame inside a span (a fade, the picture off): on to the next kept one.
         if (cut?.[frame]) {
           if (nextKept[frame] > frame) seek(nextKept[frame]);
