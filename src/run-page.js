@@ -27,8 +27,13 @@
 //   });
 //
 // The adapter:
-//   load(): Promise<{ frames, spans: [[n, first, last], …] }>  — n the level as listed; a span the
-//           frames the level is shown on (between spans the page shows no frame)
+//   load(): Promise<{ frames, spans: [[n, first, last], …], shown? }>  — n the level as listed; a
+//           span the frames the level is shown on. `shown` (optional, a byte per frame): 1 where the
+//           game shows its field, 0 where it does not (a fade, the picture off while the camera
+//           jumps, a story scene inside a span) — those frames are cut like the ones between spans
+//   scene(f, ctx)     (optional) the game's own picture on a frame without its field (the title, a
+//                     story scene, a card, a fade) drawn into `ctx` → { x, y } on the map as draw
+//                     gives, or null for none. With it the run bar has a "cutscenes" switch (below)
 //   seek(f)           the state after frame f (anew)          apply(f)   frame f over the state of f-1
 //   draw(f, ctx)      draws the frame into `ctx` (the field's size) → { x, y } where its top-left
 //                     corner lies on the map, in map pixels
@@ -44,6 +49,13 @@
 // wrote before them (a game may switch the channels on once, at power-on: Circus Charlie, frame 4).
 // A write whose owner is switched off is dropped and its channel silenced once, so that a note the
 // other owner left on it does not hang.
+//
+// Cutscenes (the user, 2026-12-04, from Cliffhanger's page: one stretch of play ends, the next
+// begins). Off, and always when the adapter has no `scene`: the run plays only the frames a level's
+// field is on screen — inside the spans, `shown` — and jumps over the rest; the clock leaves them
+// out. On: every frame of the run plays, the game's own picture (`scene`) in the camera's window
+// where it shows no field; the frames before a span belong to it (its slider and its clock start
+// right after the span before ends, the first at the run's frame 0, the last runs to the end).
 
 const HZ = 60.0988;
 
@@ -188,6 +200,7 @@ ${cfg.headerHtml ?? ''}</span>
  <input type="range" id="tkSeek" min="0" max="1000" value="0">
  <span class="grp more"><select id="tkSpeed" title="Speed"><option value="1">×1</option><option value="4">×4</option><option value="16">×16</option></select>
  ${label('', 'The view keeps the game&#39;s frame in sight', '<input type="checkbox" id="tkFollow" checked> follow')}
+ ${cfg.run?.scene ? label('', cfg.scenesTitle ?? 'The game&#39;s own screens between the play: the title, the story scenes, the cards, the fades. Off: one stretch of play goes straight on to the next', '<input type="checkbox" id="tkScenes" checked> cutscenes') : ''}
  <span class="pop" id="snd"><button class="popBtn" id="sndBtn" title="Sound">${SPEAKER}</button><span class="popBody right" id="sndPop">
  ${label('', cfg.soundTitle, '<input type="checkbox" id="tkSound" checked> sound <input type="range" id="tkVol" min="0" max="1" step="0.05" value="0.6" style="width:80px">')}
  ${label('', cfg.musicTitle, '<input type="checkbox" id="tkMusic" checked> music')}
@@ -324,8 +337,8 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
    */
   function runLength() {
     if (!cfg.run) return;
-    const span = spans.find(([l]) => l === page.cur);
-    if (span && !started) $('tkTime').textContent = `0:00 / ${clock(span[2] - span[1] + 1)}`;
+    const span = S().find(([l]) => l === page.cur);
+    if (span && !started) $('tkTime').textContent = `0:00 / ${clock(keptIn(span[1], span[2]))}`;
     // Not loaded yet, the spans given: the slider over the level shown already.
     if (span && !data) Object.assign(ui.seek, { min: String(span[1]), max: String(span[2]), value: String(span[1]) });
     runHere();
@@ -454,7 +467,7 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
   function choose(n) {
     pick(n);
     if (!data) return;
-    const span = spans.find(([l]) => l === n);
+    const span = S().find(([l]) => l === n);
     if (span) seek(span[1]);
   }
   lvl.onchange = () => choose(+lvl.value);
@@ -469,22 +482,66 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
   const live = $('live'), ctx = live.getContext('2d');
   let data = null, frames = 0, spans = cfg.spans ?? [], frame = -1, playing = false, debt = 0, last = 0, lastTrail = -1e9;
   let noRun = false, posterSkipped = false;
-  const onLevel = () => spans.some(([, a, b]) => frame >= a && frame <= b);
+  const onLevel = () => S().some(([, a, b]) => frame >= a && frame <= b);
+
+  // The cut (see "Cutscenes" at the top). `shown`: the adapter's, or every frame of a span.
+  let shown = null, field = null, cut = null, nextKept = null, keptBefore = null, whole = null;
+  const scenesBox = $('tkScenes');
+  try { if (scenesBox && localStorage.getItem('maps-run.cutscenes') === '0') scenesBox.checked = false; } catch {}
+  const scenes = () => !!scenesBox?.checked;
+  /** The spans in play: with cutscenes each takes in the frames before it. */
+  const S = () => (scenes() && whole ? whole : spans);
+  function cutAnew() {
+    if (!data) return;
+    // field[f]: the frame shows a level's field (in a span, and shown).
+    field = new Uint8Array(frames);
+    for (const [, a, b] of spans) field.fill(1, a, b + 1);
+    if (shown) for (let f = 0; f < frames; f++) field[f] &= shown[f] ? 1 : 0;
+    cut = new Uint8Array(frames);
+    if (!scenes()) for (let f = 0; f < frames; f++) cut[f] = 1 - field[f];
+    nextKept = new Int32Array(frames);
+    for (let f = frames - 1, next = -1; f >= 0; f--) nextKept[f] = cut[f] ? next : (next = f);
+    keptBefore = new Int32Array(frames + 1);
+    for (let f = 0; f < frames; f++) keptBefore[f + 1] = keptBefore[f] + (cut[f] ? 0 : 1);
+    const order = [...spans].sort((p, q) => p[1] - q[1]);
+    whole = spans.map(([n, a, b]) => {
+      const k = order.findIndex((s) => s[1] === a);
+      return [n, k ? order[k - 1][2] + 1 : 0, k === order.length - 1 ? frames - 1 : b];
+    });
+  }
+  const blank = () => (ctx.fillStyle = '#000', ctx.fillRect(0, 0, cfg.field.w, cfg.field.h), page.at ?? { x: 0, y: 0 });
+  /** The kept frames of a span before frame f, and in all of it: the level's clock. */
+  const keptIn = (a, b) => (keptBefore ? keptBefore[b + 1] - keptBefore[a] : b - a + 1);
+  /** Frame f, or the first kept frame after it (the last kept one at the run's end). */
+  function keptFrom(f) {
+    if (!cut || !cut[f]) return f;
+    if (nextKept[f] >= 0) return nextKept[f];
+    while (f > 0 && cut[f]) f--;
+    return f;
+  }
+  scenesBox?.addEventListener('change', () => {
+    try { localStorage.setItem('maps-run.cutscenes', scenes() ? '1' : '0'); } catch {}
+    cutAnew();
+    runLength();
+    if (data && started) seek(frame);
+  });
 
   /** The run, loaded once however many ask for it at once (the button, the slider, the short). */
   let loading = null;
   const loadOnce = () => (loading ??= load());
   async function load() {
     ui.label.textContent = 'loading…';
-    ({ frames, spans } = await run.load());
+    ({ frames, spans, shown = null } = await run.load());
     data = true;
+    cutAnew();
     // The channel switches the run writes ($4015/$4017), for a chip brought anew.
     for (let f = 0; f < frames; f++) run.writesOf(f, (a, v) => { if (a === 0x4015 || a === 0x4017) enables.push([f, a, v]); });
-    const first = spans.find(([l]) => l === page.cur) ?? spans[0];
+    const first = S().find(([l]) => l === page.cur) ?? S()[0];
     seek(first[1]);
     runLength();
   }
   function seek(f) {
+    f = keptFrom(f);
     run.seek(f);
     frame = f;
     soundAt = -1;
@@ -494,7 +551,7 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
   function draw() {
     // On a level the run never goes through the map stays (a zoom draws anew: no pick of the run's level).
     if (noRun) { live.style.display = 'none'; return; }
-    const span = spans.find(([, a, b]) => frame >= a && frame <= b);
+    const span = S().find(([, a, b]) => frame >= a && frame <= b);
     if (!span) {
       // A card, a tally, the menus: the game shows no level now.
       live.style.display = 'none';
@@ -504,7 +561,9 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
     const n = span[0];
     // The map follows the level the run is on.
     if (page.cur !== n) pick(n);
-    const at = run.draw(frame, ctx);
+    // A frame without the field (cutscenes on): the game's own picture, or none — black where the
+    // frame last stood.
+    const at = !field || field[frame] || !scenes() ? run.draw(frame, ctx) : run.scene(frame, ctx) ?? blank();
     page.at = at;
     const z = page.z;
     window.takeFrame = frame;
@@ -520,7 +579,7 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
     // The slider runs over the level being played, its time from the level's first frame.
     if (ui.seek.min !== String(span[1]) || ui.seek.max !== String(span[2])) { ui.seek.min = String(span[1]); ui.seek.max = String(span[2]); }
     ui.seek.value = String(frame);
-    const text = `${clock(frame - span[1])} / ${clock(span[2] - span[1] + 1)}`;
+    const text = `${clock(keptIn(span[1], frame) - 1)} / ${clock(keptIn(span[1], span[2]))}`;
     if (ui.time.textContent !== text) ui.time.textContent = text;
     if (ui.label.textContent) ui.label.textContent = '';
     // Keep the camera's field in view with room around it: on each axis the field stays inside the
@@ -617,8 +676,15 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
         soundFrame(frame);
         debt -= 1;
         // Past a level's end (its exit): on to the next level's first frame, the tally and card skipped.
-        const ended = spans.findIndex(([, , b]) => frame === b + 1);
+        const ended = scenes() ? -1 : spans.findIndex(([, , b]) => frame === b + 1);
         if (ended >= 0 && spans[ended + 1]) { seek(spans[ended + 1][1]); debt = 0; break; }
+        // A cut frame inside a span (a fade, the picture off): on to the next kept one.
+        if (cut?.[frame]) {
+          if (nextKept[frame] > frame) seek(nextKept[frame]);
+          else { setPlaying(false); seek(frame - 1); } // nothing kept after it: the run is over
+          debt = 0;
+          break;
+        }
       }
       if (frame >= frames - 1) { playing = false; ui.play.textContent = '▶'; }
       draw();
@@ -659,7 +725,7 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
     await begin();
     // Not on a level (the menus, a card, a tally): straight to the start of the level the page shows.
     if (!onLevel()) {
-      const span = spans.find(([l]) => l === page.cur) ?? spans[0];
+      const span = S().find(([l]) => l === page.cur) ?? S()[0];
       seek(span[1]);
     }
     setPlaying(!playing);
@@ -676,7 +742,7 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
     dragAt = (Number(ui.seek.value) - Number(ui.seek.min)) / (Number(ui.seek.max) - Number(ui.seek.min) || 1);
     if (loading) return;
     await begin();
-    const span = spans.find(([l]) => l === page.cur) ?? spans[0];
+    const span = S().find(([l]) => l === page.cur) ?? S()[0];
     seek(Math.round(span[1] + dragAt * (span[2] - span[1])));
     setPlaying(true);
   };
