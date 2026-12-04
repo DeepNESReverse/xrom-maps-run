@@ -574,12 +574,17 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
   const onLevel = () => S().some(([, a, b]) => frame >= a && frame <= b);
 
   // The cut (see "Cutscenes" at the top). `shown`: the adapter's, or every frame of a span.
-  let shown = null, field = null, cut = null, nextKept = null, keptBefore = null, whole = null;
+  let shown = null, field = null, cut = null, nextKept = null, keptBefore = null, ext = null;
   const scenesBox = $('tkScenes');
   try { if (scenesBox && localStorage.getItem('maps-run.cutscenes') === '0') scenesBox.checked = false; } catch {}
   const scenes = () => !!scenesBox?.checked;
-  /** The spans in play: with cutscenes each takes in the frames before it. */
-  const S = () => (scenes() && whole ? whole : spans);
+  /**
+   * The spans in play: with cutscenes each takes in the frames before it — from the end of the
+   * latest span that ends before it starts (0 if none), and the one no span starts after runs on to
+   * the run's end. Spans may overlap (Cliffhanger's two ways, the whole mountain and its sections,
+   * reordered in place by the game): each is taken on its own, in the array's order of the moment.
+   */
+  const S = () => (scenes() && ext ? spans.map((sp) => ext.get(sp) ?? sp) : spans);
   function cutAnew() {
     if (!data) return;
     // field[f]: the frame shows a level's field (in a span, and shown).
@@ -592,11 +597,12 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
     for (let f = frames - 1, next = -1; f >= 0; f--) nextKept[f] = cut[f] ? next : (next = f);
     keptBefore = new Int32Array(frames + 1);
     for (let f = 0; f < frames; f++) keptBefore[f + 1] = keptBefore[f] + (cut[f] ? 0 : 1);
-    const order = [...spans].sort((p, q) => p[1] - q[1]);
-    whole = spans.map(([n, a, b]) => {
-      const k = order.findIndex((s) => s[1] === a);
-      return [n, k ? order[k - 1][2] + 1 : 0, k === order.length - 1 ? frames - 1 : b];
-    });
+    ext = new Map();
+    for (const sp of spans) {
+      let a = 0;
+      for (const q of spans) if (q[2] < sp[1]) a = Math.max(a, q[2] + 1);
+      ext.set(sp, [sp[0], a, spans.some((q) => q[1] > sp[2]) ? sp[2] : frames - 1]);
+    }
   }
   const blank = () => (ctx.fillStyle = '#000', ctx.fillRect(0, 0, cfg.field.w, cfg.field.h), page.at ?? { x: 0, y: 0 });
   /** A frame of a cutscene drawn, and where: the adapter's place, or the page's (see scene above). */
