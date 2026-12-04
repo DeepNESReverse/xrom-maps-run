@@ -18,9 +18,10 @@
 //     camAt: (t) => ({ z, cx, cy }) | null,    // (optional) the camera from the game's own function
 //                                              // where it gives one (a flight along the route)
 //     mask: [{ t, dur, to }],                  // the dark around the game's frame, 0…1
-//     events: [{ t, click: id } | { t, set: { id: on } } | { t, reveal: s }],
+//     events: [{ t, click: id } | { t, set: { id: on } } | { t, reveal: s } | { t, whole: true }],
 //                                              // click: the pointer presses it; set: silently;
-//                                              // reveal: the path drawn out ahead over `s` seconds
+//                                              // reveal: the path drawn out ahead over `s` seconds;
+//                                              // whole: from then on the path behind the player too
 //     captions: [{ from, to, text, sub, big }],
 //     end: { path: '/games/alien-3/maps', line: '…' },
 //   }
@@ -206,8 +207,11 @@ export function mountShort(page, script) {
     const reveal = [...script.events].reverse().find((e) => e.reveal && e.t <= time);
     const end = level()[2];
     page.trailTo = reveal && time < reveal.t + reveal.reveal ? f + (end - f) * ease((time - reveal.t) / reveal.reveal) : undefined;
+    const whole = script.events.some((e) => e.whole && e.t <= time);
+    const wholeChanged = whole !== Boolean(page.trailAll);
+    page.trailAll = whole;
     page.goTo(f, withSound);
-    if (page.trailTo !== undefined || lastReveal !== undefined) page.showTrail();
+    if (page.trailTo !== undefined || lastReveal !== undefined || wholeChanged) page.showTrail();
     lastReveal = page.trailTo;
 
     // The camera.

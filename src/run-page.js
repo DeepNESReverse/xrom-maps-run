@@ -144,6 +144,25 @@ label.tg input:checked+.ic img{filter:none}
 label.tg input:focus-visible+.ic{outline:2px solid #fff;outline-offset:2px}
 label.tg:hover .ic{border-color:var(--tg)}
 .legend{color:#888}
+/* A phone (the page 600 px wide or less): each of the header's groups on a line of its own and
+   nothing wider than the window — the level's list and the zoom's pill shrink to it, the zoom's
+   slider goes under its buttons, the run's button puts the run's name on a second line; a smaller
+   poster. Wider pages are not touched. */
+@media (max-width:600px){
+header .row{gap:10px 14px;padding:8px 10px}
+#mapRow>.grp{flex:1 1 100%;min-width:0;flex-wrap:wrap}
+#mapRow>#lvlNav{flex-wrap:nowrap}#lvl{min-width:0;flex:1 1 auto;text-overflow:ellipsis}
+.seg{min-width:0;max-width:100%}
+.grp>.seg{flex:1 1 0;flex-wrap:wrap;border-radius:18px}
+.seg .div:has(+#zSlider){display:none}
+#zSlider{flex:1 1 120px;min-width:0}
+label.tg{white-space:nowrap}
+#tkPlay.start{flex-wrap:wrap;max-width:100%;text-align:left;row-gap:2px}
+#tkPlay.start .sub{flex-basis:100%}
+#poster .card{padding:14px 18px;margin:0 12px}
+#poster .big{width:56px;height:56px;margin-bottom:10px}#poster .big svg{width:24px;height:24px;margin-left:4px}
+#poster .t{font-size:16px}#poster .skip{margin-top:10px}
+}
 `;
 
 // Icons for the switches every game has.
@@ -230,11 +249,76 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
   function size() {
     st.style.width = LW() * page.z + 'px'; st.style.height = LH() * page.z + 'px'; L.style.width = L.naturalWidth * page.z + 'px';
     for (const im of P.children) Object.assign(im.style, { left: im.dataset.x * page.z + 'px', top: im.dataset.y * page.z + 'px', width: im.dataset.w * page.z + 'px' });
+    tellHeight();
+    aim();
   }
+  // A phone (the page 600 px wide or less; not the short, drawn at a size of its own): the site's
+  // frame (xrom's MapsFrame.tsx) is made as tall as the page wants — the header and the map at its
+  // zoom — so it ends where the map does instead of leaving a black field under it. The page says
+  // it in `data-height` on <html> and a `mapheight` event on the document; 0 elsewhere (the frame
+  // as it was). At the game's screen across the window (`fits`, below) a level more than half a
+  // screen taller than the game's screen is seen through a window one screen tall; follow keeps the
+  // run in it. While the poster shows, the map is at least as tall as its card. Read only when the
+  // zoom, the level, the header or the poster change, never per frame.
+  const phone = matchMedia('(max-width:600px)');
+  const onPhone = () => phone.matches && !new URLSearchParams(location.search).has('short');
+  function tellHeight() {
+    if (!LW()) return;
+    let h = 0;
+    if (onPhone() && !document.fullscreenElement) {
+      let map = (fit === 'fits' || fit === 'fitp') && page.z === screenZoom() && LH() > 1.5 * cfg.field.h ? cfg.field.h * page.z : LH() * page.z;
+      const poster = $('poster');
+      if (poster && !poster.hidden) map = Math.max(map, poster.firstElementChild.offsetHeight + 16);
+      h = Math.ceil(document.querySelector('header').offsetHeight + map + wrap.offsetHeight - wrap.clientHeight);
+    }
+    if (fit === 'fitp') document.querySelectorAll('[data-z]').forEach((x) => x.classList.toggle('on', x.dataset.z === 'fitw' && page.z !== screenZoom()));
+    if (document.documentElement.dataset.height === String(h)) return;
+    document.documentElement.dataset.height = String(h);
+    document.dispatchEvent(new Event('mapheight'));
+  }
+  phone.addEventListener('change', tellHeight);
+  // The poster gone (the run played, or "look at the map"): the map may be shorter now.
+  if ($('poster')) new MutationObserver(tellHeight).observe($('poster'), { attributes: true, attributeFilter: ['hidden'] });
+  // A phone's opening zoom (`fits`, `fitp`) shows the level through a window: until the run is
+  // first played the view goes to where the run starts on the level, not to the level's top-left
+  // corner, often empty (Mighty Final Fight, Jackie Chan). Across: the path's first point. Down: the
+  // band of the window's height holding most of the path's places within a screen of it (each place
+  // once — a run standing still before the level starts piles up on one point; Mighty Final Fight's
+  // first point lies above its street).
+  function aim() {
+    if (!onPhone() || (fit !== 'fits' && fit !== 'fitp') || started || !TRAIL) return;
+    const sg = TRAIL[page.cur]?.segments, p = sg?.[0]?.[0];
+    if (!p) return;
+    const h = wrap.clientHeight / page.z, band = h * 0.8, seen = new Set(), ys = [];
+    for (const s of sg) for (const [x, y] of s) if (Math.abs(x - p[0]) <= cfg.field.w && !seen.has(x * 1e5 + y)) { seen.add(x * 1e5 + y); ys.push(y); }
+    ys.sort((a, b) => a - b);
+    let best = [p[1], p[1], -1];
+    for (let i = 0, k = 0; i < ys.length; i++) {
+      while (k + 1 < ys.length && ys[k + 1] - ys[i] <= band) k++;
+      if (k - i > best[2]) best = [ys[i], ys[k], k - i];
+    }
+    // The band low in the window, its lowest place a little above the window's bottom (a run keeps
+    // to floors; under them a level is mostly empty), unless that cuts off its top.
+    wrap.scrollTo(p[0] * page.z - wrap.clientWidth / 2, Math.min(best[0] - 8, best[1] + 16 - h) * page.z);
+  }
+  // Again once the site's frame has taken the height asked for.
+  addEventListener('resize', aim);
   // Zoom: a fixed scale, or "fit width" / "fit height" — the level's width or height in the window,
-  // worked out again as the window, the level or full screen change.
+  // worked out again as the window, the level or full screen change. On a phone, where a level's
+  // height or width fitted to the window left the game's screen a postage stamp, the zoom a level
+  // opens with is one of two of the phone's own (no button lit): `fits`, the game's screen across
+  // the window, for a level that opens fitted to the height; `fitp` for one that opens fitted to the
+  // width — the width still (its button lit), unless that leaves the map less than half as tall as
+  // the game's screen across the window: then that.
   let fit = false;
-  const fitZoom = () => { const W = LW() || 2048, H = LH() || cfg.field.h; return fit === 'fith' ? (wrap.clientHeight - 2) / H : (wrap.clientWidth - 2) / W; };
+  const screenZoom = () => (wrap.clientWidth - 2) / cfg.field.w;
+  const fitZoom = () => {
+    const W = LW() || 2048, H = LH() || cfg.field.h;
+    if (fit === 'fith') return (wrap.clientHeight - 2) / H;
+    if (fit === 'fits') return screenZoom();
+    const zw = (wrap.clientWidth - 2) / W;
+    return fit === 'fitp' && H * zw < 0.5 * cfg.field.h * screenZoom() ? screenZoom() : zw;
+  };
   function zoomed() { size(); showTrail(); cfg.onZoom?.(); if (data && frame >= 0) draw(); showZoom(); }
   function refit() { if (fit && LW()) { const f = fitZoom(); if (f !== page.z) { page.z = f; zoomed(); } } }
   const loaded = () => { if (fit) page.z = fitZoom(); size(); showTrail(); cfg.onZoom?.(); showZoom(); };
@@ -270,13 +354,13 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
   zNum.onchange = () => { const v = parseFloat(zNum.value.replace(',', '.')); if (v > 0) setZoom(v / 100); showZoom(); };
   zNum.onkeydown = (e) => { if (e.key === 'Enter') zNum.blur(); };
   // The map takes the window below the header, however many lines the header wraps to.
-  new ResizeObserver(() => { document.documentElement.style.setProperty('--head', document.querySelector('header').offsetHeight + 'px'); refit(); }).observe(document.querySelector('header'));
+  new ResizeObserver(() => { document.documentElement.style.setProperty('--head', document.querySelector('header').offsetHeight + 'px'); refit(); tellHeight(); }).observe(document.querySelector('header'));
   $('fsBtn').onclick = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen());
   // In full screen the bar and the button fade out after 2.5 s without the mouse moving.
   let idleT = 0;
   const awake = () => { document.documentElement.classList.remove('idle'); clearTimeout(idleT); idleT = setTimeout(() => { if (document.fullscreenElement) document.documentElement.classList.add('idle'); }, 2500); };
   addEventListener('mousemove', awake);
-  document.addEventListener('fullscreenchange', () => { awake(); $('fsBtn').classList.toggle('on', !!document.fullscreenElement); setTimeout(refit, 50); });
+  document.addEventListener('fullscreenchange', () => { awake(); $('fsBtn').classList.toggle('on', !!document.fullscreenElement); setTimeout(() => { refit(); tellHeight(); }, 50); });
   st.addEventListener('mousemove', (e) => { const r = st.getBoundingClientRect(); cfg.onMouse?.(Math.floor((e.clientX - r.left) / page.z), Math.floor((e.clientY - r.top) / page.z)); });
 
   // The run's path (cfg.trail.url), fetched when first shown. While the run plays, only the way
@@ -381,7 +465,8 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
     n.textContent = T ? '' : '(none)';
     if (builtFor !== page.cur) { buildTrail(svg, T); builtFor = page.cur; }
     // window.takeFrame: the last frame drawn on a level (unset before the run is first played).
-    const shift = cfg.trail.shift ?? 0, tf = window.takeFrame;
+    // page.trailAll: the whole path, behind the player too (the short's last look at the way he came).
+    const shift = cfg.trail.shift ?? 0, tf = page.trailAll ? null : window.takeFrame;
     // page.trailTo: the path ends at that frame (the short draws it out ahead of the player).
     const upTo = page.trailTo ?? Infinity;
     for (const piece of pieces) {
@@ -842,7 +927,12 @@ ${cfg.run ? `<div id="poster"><div class="card"><button class="big" id="posterPl
   });
   pick(fromHash() ?? page.cur);
   // The zoom it opens with, as if its button were pressed (a fit is worked out again once the map loads).
-  if (cfg.zoom) document.querySelector(`[data-z="${cfg.zoom}"]`)?.click();
+  if ((cfg.zoom === 'fith' || cfg.zoom === 'fitw') && onPhone()) {
+    fit = cfg.zoom === 'fith' ? 'fits' : 'fitp';
+    document.querySelectorAll('[data-z]').forEach((x) => x.classList.remove('on'));
+    if (LW()) { page.z = fitZoom(); zoomed(); }
+    if (cfg.trail) trailData().then(aim);
+  } else if (cfg.zoom) document.querySelector(`[data-z="${cfg.zoom}"]`)?.click();
   // `?short`: the page as a vertical promo (short.js, the game's cfg.short).
   if (cfg.short && new URLSearchParams(location.search).has('short')) {
     $('poster')?.setAttribute('hidden', '');
