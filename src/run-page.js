@@ -170,6 +170,8 @@ label.tg{white-space:nowrap}
 // Icons for the switches every game has.
 export const ICONS = {
   // A winding route to a pin: the run's path.
+  // A clapperboard with a play mark: the game's own screens between the play.
+  scenes: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="10" width="18" height="10.5" rx="1.6"/><path d="M3 10 2.5 7a1.2 1.2 0 0 1 1-1.4l15-2.6a1.2 1.2 0 0 1 1.4 1l.5 2.7z"/><path d="M7.6 5.3l2.3 3.4M12.6 4.4l2.3 3.4"/><path d="M10.3 12.8v4.9l4.2-2.45z" fill="currentColor" stroke="none"/></svg>',
   path: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h6a3 3 0 0 0 0-6H8a3 3 0 0 1 0-6h7a3 3 0 0 0 0-6h-1"/><circle cx="4" cy="20" r="1.8" fill="currentColor"/><path d="M21 13.5c0 2.6-3 5.5-3 5.5s-3-2.9-3-5.5a3 3 0 0 1 6 0z" fill="currentColor" stroke="none"/></svg>',
 };
 
@@ -213,8 +215,8 @@ export function mountRunPage(cfg) {
 <div class="row" id="mapRow">
 <span id="lvlNav" class="grp seg"${cfg.levels.length < 2 ? ' hidden' : ''}><button id="prevLvl" title="The ${word} before" aria-label="The ${word} before">${CHEVRON_L}</button><select id="lvl">${cfg.levels.map((l) => `<option value="${l.n}">${l.label}</option>`).join('')}</select><button id="nextLvl" title="The ${word} after" aria-label="The ${word} after">${CHEVRON_R}</button></span>
 <span class="grp"><span class="cap">Zoom</span><span class="seg"><button data-z="0.25">¼</button><button data-z="0.5">½</button><button data-z="1" class="on">1×</button><button data-z="2">2×</button><span class="div"></span><button data-z="fitw" title="Fit the ${word}'s width in the window" aria-label="Fit width">${FIT_W}</button><button data-z="fith" title="Fit the ${word}'s height in the window" aria-label="Fit height">${FIT_H}</button><span class="div"></span><input type="range" id="zSlider" min="${Math.log(Z_MIN)}" max="${Math.log(Z_MAX)}" step="0.01" title="Any zoom" aria-label="Zoom"><label class="zpct" title="Type a zoom"><input id="zNum" type="text" inputmode="decimal" aria-label="Zoom in per cent">%</label></span></span>
-<span class="grp" id="layers"${cfg.trail || cfg.headerHtml ? '' : ' hidden'}><span class="cap">Show</span>${cfg.trail ? iconToggle({ id: 'trailBox', icon: ICONS.path, label: cfg.trail.label, colour: '#b48cff', title: cfg.trail.title, count: 'trailN', checked: true }) : ''}
-${cfg.headerHtml ?? ''}</span>
+<span class="grp" id="layers"${cfg.trail || cfg.headerHtml || cfg.run?.scene ? '' : ' hidden'}><span class="cap">Show</span>${cfg.trail ? iconToggle({ id: 'trailBox', icon: ICONS.path, label: cfg.trail.label, colour: '#b48cff', title: cfg.trail.title, count: 'trailN', checked: true }) : ''}
+${cfg.headerHtml ?? ''}${cfg.run?.scene ? iconToggle({ id: 'tkScenes', icon: ICONS.scenes, label: 'cutscenes', colour: '#5fd0c4', title: cfg.scenesTitle ?? 'The game&#39;s own screens between the play: the title, the story scenes, the cards, the fades. Off: one stretch of play goes straight on to the next', checked: true }) : ''}</span>
 <span id="pos"${dev ? '' : ' hidden'}></span>
 </div>
 <div class="row idle" id="tkBar"${cfg.run ? '' : ' hidden'}${cfg.runTitle ? ` title="${cfg.runTitle}"` : ''}>
@@ -223,7 +225,6 @@ ${cfg.headerHtml ?? ''}</span>
  <input type="range" id="tkSeek" min="0" max="1000" value="0">
  <span class="grp more"><select id="tkSpeed" title="Speed"><option value="1">×1</option><option value="4">×4</option><option value="16">×16</option></select>
  ${label('', 'The view keeps the game&#39;s frame in sight', '<input type="checkbox" id="tkFollow" checked> follow')}
- ${cfg.run?.scene ? label('', cfg.scenesTitle ?? 'The game&#39;s own screens between the play: the title, the story scenes, the cards, the fades. Off: one stretch of play goes straight on to the next', '<input type="checkbox" id="tkScenes" checked> cutscenes') : ''}
  <span class="pop" id="snd"><button class="popBtn" id="sndBtn" title="Sound">${SPEAKER}</button><span class="popBody right" id="sndPop">
  ${label('', cfg.soundTitle, '<input type="checkbox" id="tkSound" checked> sound <input type="range" id="tkVol" min="0" max="1" step="0.05" value="0.6" style="width:80px">')}
  ${label('', cfg.musicTitle, '<input type="checkbox" id="tkMusic" checked> music')}
